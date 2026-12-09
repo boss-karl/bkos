@@ -1,0 +1,5 @@
+.env
+CREDENTIALS.txt
+data/
+public/uploads/
+__pycache__/
