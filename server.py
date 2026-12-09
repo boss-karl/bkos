@@ -6,9 +6,12 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
-for line in (ROOT / '.env').read_text().splitlines():
+for line in ((ROOT / '.env').read_text() if (ROOT / '.env').is_file() else '').splitlines():
     if line and not line.startswith('#') and '=' in line:
         k,v = line.split('=',1); os.environ.setdefault(k,v)
+os.environ.setdefault('ADMIN_USERNAME', 'admin')
+if not os.environ.get('ADMIN_PASSWORD'):
+    raise RuntimeError('Set a non-empty ADMIN_PASSWORD environment variable or add it to .env.')
 USER=os.environ['ADMIN_USERNAME']; PASSWORD=os.environ['ADMIN_PASSWORD']
 SALT=secrets.token_bytes(32)
 HASH=hashlib.pbkdf2_hmac('sha256',PASSWORD.encode(),SALT,200000)
@@ -43,6 +46,14 @@ class Handler(BaseHTTPRequestHandler):
         c=SimpleCookie();c.load(self.headers.get('Cookie',''))
         token=c['mvstudios_session'].value if 'mvstudios_session' in c else ''
         return sessions.get(token,0)>time.time()
+    def origin_allowed(self):
+        origin=self.headers.get('Origin')
+        if not origin:return True
+        scheme=self.headers.get('X-Forwarded-Proto','http').split(',')[0].strip().lower()
+        host=self.headers.get('X-Forwarded-Host',self.headers.get('Host','')).split(',')[0].strip()
+        return origin==scheme+'://'+host
+    def secure_cookie(self):
+        return '; Secure' if self.headers.get('X-Forwarded-Proto','').split(',')[0].strip().lower()=='https' else ''
     def do_GET(self):
         if self.path=='/api/images':
             images={key:'/'+filename for key,filename in DEFAULT_IMAGES.items()}
@@ -84,8 +95,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self): self.mutate()
     def do_DELETE(self): self.mutate()
     def upload_image(self):
-        origin=self.headers.get('Origin')
-        if origin and origin!='http://'+self.headers.get('Host',''):return self.reply(403,{'error':'Origin rejected'})
+        if not self.origin_allowed():return self.reply(403,{'error':'Origin rejected'})
         if not self.auth():return self.reply(401,{'error':'Please sign in.'})
         category=urlsplit(self.path).path.rsplit('/',1)[-1]
         if category not in IMAGE_CATEGORIES:return self.reply(404,{'error':'Unknown image category'})
@@ -130,8 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200,{'ok':True,'src':'/uploads/'+filename,'caption':caption.strip(),'focus':focus})
     def mutate(self):
         # JSON-only mutations and same-origin checks prevent cross-site form submissions.
-        origin=self.headers.get('Origin')
-        if origin and origin!='http://'+self.headers.get('Host',''):return self.reply(403,{'error':'Origin rejected'})
+        if not self.origin_allowed():return self.reply(403,{'error':'Origin rejected'})
         if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.reply(415,{'error':'JSON required'})
         try:
             length=int(self.headers.get('Content-Length','0'))
@@ -146,11 +155,11 @@ class Handler(BaseHTTPRequestHandler):
             valid=hmac.compare_digest(str(body.get('username','')),USER) and hmac.compare_digest(hashlib.pbkdf2_hmac('sha256',str(body.get('password','')).encode(),SALT,200000),HASH)
             if not valid:return self.reply(401,{'error':'Invalid credentials'})
             token=secrets.token_urlsafe(32);sessions[token]=now+28800;attempts[ip]=[]
-            return self.reply(200,{'ok':True},'mvstudios_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800')
+            return self.reply(200,{'ok':True},'mvstudios_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800'+self.secure_cookie())
         if self.path=='/api/logout' and self.command=='POST':
             c=SimpleCookie();c.load(self.headers.get('Cookie',''))
             if 'mvstudios_session' in c:sessions.pop(c['mvstudios_session'].value,None)
-            return self.reply(200,{'ok':True},'mvstudios_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+            return self.reply(200,{'ok':True},'mvstudios_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+self.secure_cookie())
         if self.path=='/api/bookings' and self.command=='POST':
             fields={'name':100,'email':254,'service':100,'date':10,'time':5,'notes':1500}
             if any(not isinstance(body.get(k),str) or len(body[k])>n for k,n in fields.items()):return self.reply(400,{'error':'Invalid booking fields'})
@@ -177,5 +186,6 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404,{'error':'Not found'})
 if __name__=='__main__':
     port=int(os.environ.get('PORT','8000'))
-    print(f'MvStudios running at http://localhost:{port} (Ctrl+C to stop)',flush=True)
-    ThreadingHTTPServer(('127.0.0.1',port),Handler).serve_forever()
+    host=os.environ.get('HOST','127.0.0.1')
+    print(f'MvStudios running on {host}:{port} (Ctrl+C to stop)',flush=True)
+    ThreadingHTTPServer((host,port),Handler).serve_forever()

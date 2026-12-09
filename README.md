@@ -26,6 +26,9 @@ If port 8000 is busy, change PORT in `.env` and use the new port in your browser
 Your generated local administrator username and password are in `CREDENTIALS.txt`.
 The backend reads the matching values from `.env` (environment variables take precedence).
 Change ADMIN_PASSWORD in `.env` and restart the server to set your own password.
+When hosting, set `ADMIN_PASSWORD` and `ADMIN_USERNAME` in the host's environment/secrets settings
+(the username defaults to `admin` if it is not configured in `.env`). Set `HOST` to `0.0.0.0`
+and use the host-provided `PORT` so the service is reachable through the host's network.
 Do not commit `.env` or `CREDENTIALS.txt` to a public repository.
 There are no external API keys, payment credentials, database passwords, or email credentials.
 The generated login is for this edition only, not the hosted Site or ChatGPT.
@@ -82,7 +85,8 @@ public/uploads/ (if created) to a safe location.
 
 ## Deployment limits
 
-This is a single-admin local development edition. It binds only to 127.0.0.1.
+This is a single-admin development edition. It binds only to 127.0.0.1 by default; hosting
+requires setting HOST to 0.0.0.0.
 The Python standard-library HTTP server is not a production application server.
 Do not expose it directly to the internet. Before commercial deployment, use an
 appropriate production server and HTTPS, configure secure cookies and masked login UI,
